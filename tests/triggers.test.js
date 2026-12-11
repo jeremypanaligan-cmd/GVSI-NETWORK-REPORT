@@ -33,8 +33,12 @@ const EXPECTED_PLAN = [
      this entry is the only written record of that cadence, so the rename is the plan
      change — not a detail of how the function happens to be named in code. */
   { fn: 'warmDataCaches',            cadence: 'everyMinutes(5)' },
+  /* The ticket tabs are written by Apps Script now, not by IMPORTRANGE. The source has to be read
+     before the warmer rebuilds from those tabs, and the 10-minute cadence is the quota compromise
+     recorded in source-sync.gs. */
+  { fn: 'syncTicketSheetsFromSource', cadence: 'everyMinutes(10)' },
   { fn: 'updateAgingDurationColP',   cadence: 'everyMinutes(30)' },
-  { fn: 'processBackboneTickets',    cadence: 'everyHours(1)' },
+  { fn: 'processBackboneTickets',    cadence: 'everyMinutes(5)' },
   { fn: 'autoExportSheetToExcel',    cadence: 'atHour(6)+everyDays(1)+tz(Asia/Manila)' },
   /* The two event-driven handlers: what makes an edit show up in seconds
      instead of at the next warm cadence. They are part of the plan for the same
@@ -301,7 +305,7 @@ test('listTriggers flags a planned trigger installed on the WRONG event type', (
 test('listTriggers flags an invalidation handler installed on a clock', () => {
   /* The inverse mistake, and the one this release makes possible: a handler that
      IS in the plan, IS installed, and is therefore invisible to a name-only
-     check — while serving no edits at all because it runs every hour. */
+     check — while serving no edits at all because it runs on a clock. */
   const expected = expectedEventTypes(freshSandbox());
   const s = freshSandbox({
     live: ALL_HANDLERS.map((fn) => ({

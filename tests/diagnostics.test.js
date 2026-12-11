@@ -877,7 +877,130 @@ test('the route answers diagnostics_unavailable rather than an error page when i
 });
 
 /* ------------------------------------------------------------------ *
-   6. The load line — the thing that keeps the hook above from being dead but green
+   6. Ticket freshness — a tab with data is not a tab that is updating
+ * ------------------------------------------------------------------ */
+
+/* The record source-sync.gs leaves behind. `at` is when the pass ran; each tab carries the newest
+   ticket date it found. null means the tab has no dated ticket (an all-clear tab). */
+function syncRecord(at, newestByTab) {
+  const tabs = {};
+  Object.keys(newestByTab).forEach((name) => {
+    const ms = newestByTab[name];
+    tabs[name] = { rows: ms === null ? 0 : 3, newestAt: ms };
+  });
+  return { at: at, tabs: tabs };
+}
+
+function diagWith(record) {
+  const s = freshSandbox();
+  seededToken(s, 'admin-token', s.ADMIN_ROLE);
+  if (record) s.__props[s.DIAG_SOURCE_SYNC_PROP] = JSON.stringify(record);
+  return jsonOf(s.doGet({ parameter: { action: 'diag', token: 'admin-token' } }));
+}
+
+const MIN = 60 * 1000;
+
+function allTabs(ms) {
+  return {
+    'OLT DOWN Tickets': ms,
+    'Node DOWN Tickets': ms,
+    'Backbone Tickets': ms,
+    'LCP Tickets': ms,
+    '2025 NAP': ms
+  };
+}
+
+function mixedTabs(fresh, stale) {
+  return {
+    'OLT DOWN Tickets': fresh,
+    'Node DOWN Tickets': fresh,
+    'Backbone Tickets': stale,
+    'LCP Tickets': fresh,
+    '2025 NAP': fresh
+  };
+}
+
+console.log('\nTicket freshness — the 08:14 freeze, made visible\n');
+
+test('a tab whose newest ticket is over an hour old is flagged by name', () => {
+  const now = Date.now();
+  const res = diagWith(syncRecord(now - 2 * MIN, mixedTabs(now - 5 * MIN, now - 95 * MIN)));
+  const f = res.ticketFreshness;
+
+  assert.deepStrictEqual(f.staleTabs, ['Backbone Tickets'],
+    'only the 95-minute-old tab may be flagged');
+  assert.strictEqual(f.tabs['Backbone Tickets'].stale, true);
+  assert.strictEqual(f.tabs['Backbone Tickets'].ageMinutes, 95);
+  assert.strictEqual(f.tabs['OLT DOWN Tickets'].stale, false);
+  assert.ok(f.verdict.indexOf('Backbone Tickets') !== -1, 'the verdict must name the tab');
+  assert.ok(f.verdict.indexOf('95 min') !== -1, 'and its age');
+});
+
+test('the flag turns on the raw hour, not on rounded minutes', () => {
+  const now = Date.now();
+
+  const justUnder = diagWith(syncRecord(now - MIN, allTabs(now - 59 * MIN))).ticketFreshness;
+  assert.deepStrictEqual(justUnder.staleTabs, [], '59 minutes is still fresh');
+
+  /* 60 min 30 s ROUNDS to 60 minutes. If the flag compared rounded minutes it would pass this. */
+  const justOver = diagWith(syncRecord(now - MIN, allTabs(now - 60 * MIN - 30000))).ticketFreshness;
+  assert.strictEqual(justOver.staleTabs.length, 5, '60:30 is over the hour and must be flagged');
+});
+
+test('a tab updated minutes ago is not flagged, and its age is reported', () => {
+  const now = Date.now();
+  const f = diagWith(syncRecord(now - 1 * MIN, allTabs(now - 4 * MIN))).ticketFreshness;
+
+  assert.deepStrictEqual(f.staleTabs, []);
+  assert.strictEqual(f.tabs['2025 NAP'].ageMinutes, 4);
+  assert.strictEqual(f.syncLate, false, 'a run one minute ago is not late');
+  assert.ok(f.verdict.indexOf('fresh') === 0, f.verdict);
+});
+
+test('an empty tab counts as stale — no dated ticket cannot be fresh', () => {
+  const now = Date.now();
+  const f = diagWith(syncRecord(now, {
+    'OLT DOWN Tickets': now - 2 * MIN,
+    'Node DOWN Tickets': null,
+    'Backbone Tickets': now - 2 * MIN,
+    'LCP Tickets': now - 2 * MIN,
+    '2025 NAP': now - 2 * MIN
+  })).ticketFreshness;
+
+  assert.strictEqual(f.tabs['Node DOWN Tickets'].stale, true);
+  assert.strictEqual(f.tabs['Node DOWN Tickets'].ageMinutes, null);
+  assert.ok(f.tabs['Node DOWN Tickets'].reason.indexOf('no dated ticket') !== -1);
+});
+
+test('no record at all says the sync has never run, not that the tabs are empty', () => {
+  const f = diagWith(null).ticketFreshness;
+
+  assert.strictEqual(f.missing, true);
+  assert.ok(f.verdict.indexOf('no sync record') !== -1, f.verdict);
+  assert.deepStrictEqual(f.staleTabs, [], 'no record means no tab list to accuse');
+});
+
+test('a sync that stopped running is named as LATE', () => {
+  const now = Date.now();
+  const f = diagWith(syncRecord(now - 45 * MIN, allTabs(now - 5 * MIN))).ticketFreshness;
+
+  assert.strictEqual(f.syncLate, true);
+  assert.strictEqual(f.lastSyncMinutesAgo, 45);
+  assert.ok(f.verdict.indexOf('SYNC LATE') === 0, f.verdict);
+  assert.ok(f.verdict.indexOf('45 min ago') !== -1, f.verdict);
+});
+
+test('the key in this file is the key source-sync.gs writes', () => {
+  const s = freshSandbox();
+  const src = fs.readFileSync(path.join(ROOT, 'source-sync.gs'), 'utf8');
+
+  assert.strictEqual(s.DIAG_SOURCE_SYNC_PROP, 'source_sync_status_v1');
+  assert.ok(src.indexOf("'" + s.DIAG_SOURCE_SYNC_PROP + "'") !== -1,
+    'source-sync.gs must write the property diagnostics.gs reads');
+});
+
+/* ------------------------------------------------------------------ *
+   7. The load line — the thing that keeps the hook above from being dead but green
  * ------------------------------------------------------------------ */
 
 test('every suite that runs a build also loads diagnostics.gs', () => {

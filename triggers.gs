@@ -14,8 +14,9 @@
  * SCHEDULE
  *   updateAgingDurationStatic   every 15 min    OLT aging            (AgingDurationColX.gs)
  *   warmDataCaches              every 5 min     cache pre-warm, all 5 modules  (olt-cache-warmer.gs)
+ *   syncTicketSheetsFromSource  every 10 min    read the source, write the 5 ticket tabs (source-sync.gs)
  *   updateAgingDurationColP     every 30 min    Node/Backbone aging  (AgingDurationColP(BBxNODE).gs)
- *   processBackboneTickets      every hour      Backbone link extract(ExtractLinksinBB.gs)
+ *   processBackboneTickets      every 5 min     Backbone link extract(ExtractLinksinBB.gs)
  *   autoExportSheetToExcel      daily 06:00 PHT Excel backup         (autoBackupsheet.gs)
  *
  * EVENT-DRIVEN (not on a clock — the Apps Script UI shows these as
@@ -90,16 +91,27 @@ var TRIGGER_PLAN = [
     apply: function (t) { return t.timeBased().everyMinutes(5); }
   },
   {
+    /* Replaces the IMPORTRANGE formulas the ticket tabs used to hold. 10 minutes, not 5: warmDataCaches
+       and processBackboneTickets already run every 5 minutes inside the 90-minute daily trigger budget,
+       and this pass reads two source tabs and usually writes nothing. See source-sync.gs. */
+    fn: 'syncTicketSheetsFromSource',
+    event: 'clock',
+    schedule: 'every 10 minutes',
+    apply: function (t) { return t.timeBased().everyMinutes(10); }
+  },
+  {
     fn: 'updateAgingDurationColP',
     event: 'clock',
     schedule: 'every 30 minutes',
     apply: function (t) { return t.timeBased().everyMinutes(30); }
   },
   {
+    /* Every 5 minutes, same as the cache pre-warm: a new Backbone row gets its link list (Y/Z)
+       within one cycle instead of waiting up to an hour. */
     fn: 'processBackboneTickets',
     event: 'clock',
-    schedule: 'every hour',
-    apply: function (t) { return t.timeBased().everyHours(1); }
+    schedule: 'every 5 minutes',
+    apply: function (t) { return t.timeBased().everyMinutes(5); }
   },
   {
     fn: 'autoExportSheetToExcel',

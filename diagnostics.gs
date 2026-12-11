@@ -66,6 +66,19 @@
  *     never pasted cannot take the dashboard down — and says so in the log instead of
  *     being silently inert.
  *
+ * TICKET FRESHNESS — the check that would have caught 2026-12-11
+ *
+ * That morning the main workbook's five ticket tabs stopped updating at 08:14. Nothing failed:
+ * every tab still had rows, the app still drew them, and the freeze was invisible until a copy
+ * of the workbook was compared against the original seven hours later. A tab is not healthy just
+ * because it has data in it.
+ *
+ * So the report now carries `ticketFreshness`: for each tab, the newest ticket's age, and a flag
+ * when that age is over an hour. It reads SOURCE_SYNC_STATUS_PROP — a small record that
+ * source-sync.gs writes on every successful pass — rather than opening the tabs. That keeps the
+ * rule above intact (this route still reads no sheet), and it still catches a stopped sync twice
+ * over: the tickets stop getting newer, and the record stops getting fresher.
+ *
  * Delivery is a paste. No trigger is added and setupAllTriggers() is NOT required.
  */
 
@@ -181,6 +194,22 @@ var DIAG_FAILURES_KEY = 'diag_failures';
 var DIAG_FAILURES_MAX = 5;
 var DIAG_SLOW_KEY = 'diag_slow_last';
 var DIAG_PASS_KEY = 'diag_warm_pass';
+
+/* ------------------------------------------------------------------ *
+   Ticket freshness
+ * ------------------------------------------------------------------ */
+
+/* The record source-sync.gs writes on every successful pass. The key is repeated as a literal
+   here rather than read from that file: this report must still answer when only this file was
+   pasted. tests/diagnostics.test.js asserts the two literals are the same string, so they cannot
+   drift apart quietly. */
+var DIAG_SOURCE_SYNC_PROP = 'source_sync_status_v1';
+
+/* The rule this check exists for: a tab whose newest ticket is older than this is flagged. */
+var DIAG_TICKET_STALE_MS = 60 * 60 * 1000;
+
+/* The sync runs every 10 minutes. Three missed runs is not a slow minute, it is a stopped job. */
+var DIAG_SYNC_LATE_MS = 30 * 60 * 1000;
 
 /**
  * What the diagnostics are currently doing, so the report never has to be read in the
@@ -442,7 +471,90 @@ function buildDiagReport_() {
     slowLast: readJson_(DIAG_SLOW_KEY, null),
     warmPass: readJson_(DIAG_PASS_KEY, null),
     cache: diagCacheState_(),
+    ticketFreshness: diagTicketFreshness_(readJson_(DIAG_SOURCE_SYNC_PROP, null), Date.now()),
     rev: currentDataRev_()
+  };
+}
+
+/**
+ * Ticket age per tab, from the record the sync leaves behind. No sheet is opened here: the record
+ * is written by the pass that writes the tabs, so a stopped sync shows up both as tickets that
+ * stop getting newer and as a record that stops getting fresher.
+ *
+ * @param {Object|null} record  { at, tabs: { name: { rows, newestAt } } }
+ * @param {number} now
+ * @return {Object}
+ */
+function diagTicketFreshness_(record, now) {
+  now = Number(now) || Date.now();
+  var thresholdMinutes = Math.round(DIAG_TICKET_STALE_MS / 60000);
+
+  if (!record || !record.tabs) {
+    return {
+      missing: true,
+      thresholdMinutes: thresholdMinutes,
+      tabs: {},
+      staleTabs: [],
+      verdict: 'no sync record yet: run syncTicketSheetsFromSource() once, then read this again'
+    };
+  }
+
+  var tabs = {};
+  var staleTabs = [];
+  var named = [];
+
+  for (var name in record.tabs) {
+    if (!Object.prototype.hasOwnProperty.call(record.tabs, name)) continue;
+    var entry = record.tabs[name] || {};
+    var newestAt = Number(entry.newestAt) > 0 ? Number(entry.newestAt) : null;
+    var ageMs = newestAt === null ? null : (now - newestAt);
+    var ageMinutes = ageMs === null ? null : Math.round(ageMs / 60000);
+    /* The raw age decides, not the rounded minutes: 60 min 29 s must not read as "60" and pass. */
+    var stale = ageMs === null || ageMs > DIAG_TICKET_STALE_MS;
+
+    tabs[name] = {
+      rows: Number(entry.rows) || 0,
+      newestAt: newestAt,
+      ageMinutes: ageMinutes,
+      stale: stale,
+      reason: newestAt === null ? 'no dated ticket in the tab'
+        : stale ? 'newest ticket is ' + ageMinutes + ' min old'
+        : ''
+    };
+
+    if (stale) {
+      staleTabs.push(name);
+      named.push(name + ' (' + tabs[name].reason + ')');
+    }
+  }
+
+  var lastSyncAt = Number(record.at) > 0 ? Number(record.at) : null;
+  var lastSyncMinutes = lastSyncAt === null ? null : Math.round((now - lastSyncAt) / 60000);
+  var lateLimitMinutes = Math.round(DIAG_SYNC_LATE_MS / 60000);
+  var syncLate = lastSyncAt === null || (now - lastSyncAt) > DIAG_SYNC_LATE_MS;
+
+  var verdict;
+  if (syncLate) {
+    verdict = 'SYNC LATE: last run ' +
+      (lastSyncMinutes === null ? 'never' : lastSyncMinutes + ' min ago') +
+      ' (limit ' + lateLimitMinutes + ' min) — the tabs are not being written';
+  } else if (staleTabs.length) {
+    verdict = staleTabs.length + ' tab(s) without a ticket newer than ' + thresholdMinutes +
+      ' min: ' + named.join(', ');
+  } else {
+    verdict = 'fresh: every tab has a ticket newer than ' + thresholdMinutes + ' min; last sync ' +
+      lastSyncMinutes + ' min ago';
+  }
+
+  return {
+    missing: false,
+    thresholdMinutes: thresholdMinutes,
+    lastSyncAt: lastSyncAt,
+    lastSyncMinutesAgo: lastSyncMinutes,
+    syncLate: syncLate,
+    tabs: tabs,
+    staleTabs: staleTabs,
+    verdict: verdict
   };
 }
 
