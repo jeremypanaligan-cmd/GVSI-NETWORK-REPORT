@@ -437,6 +437,14 @@
         </div>
 
         <hr style="margin: 16px 0; border: none; border-top: 1px solid var(--border-color);">
+                <p><strong>Version 3.9.33 — What's New:</strong></p>
+                <ul style="list-style-type: disc; margin-left: 20px; padding-left: 10px;">
+                  <li><strong>The Ticket Tabs No Longer Freeze (Fix):</strong> On December 11 the five ticket tabs in the main workbook stopped updating at 08:14 while a copy of the same workbook showed current data; the copy recalculated its formulas, the original did not. The tabs no longer depend on IMPORTRANGE. The server-side script now reads the source spreadsheet every ten minutes and writes the rows into the tabs as values, so no formula has to recalculate for a new ticket to appear. The OLT names, client counts, affected nodes and subscriber counts are still filled by the columns beside the import. If the source cannot be read, or it answers nothing for every tab, the tabs keep their last good copy instead of going blank.</li>
+                  <li><strong>A Stale Tab Says So (New):</strong> The admin diagnostics report now shows, for each ticket tab, how old its newest ticket is, and flags any tab with nothing newer than one hour. It also says when the sync itself has not run in thirty minutes. A tab that stopped updating is now visible on the report instead of being found by comparing two copies of the workbook hours later.</li>
+                  <li><strong>Backbone Links Refresh Every Five Minutes (Improvement):</strong> The affected links and link count on the Backbone tab were rebuilt once an hour, so a new row could sit without them for most of an hour. They are rebuilt every five minutes now, the same cadence as the cache warm-up.</li>
+                </ul>
+
+        <hr style="margin: 16px 0; border: none; border-top: 1px solid var(--border-color);">
                 <p><strong>Version 3.9.32 — What's New:</strong></p>
                 <ul style="list-style-type: disc; margin-left: 20px; padding-left: 10px;">
                   <li><strong>The Update History Is Whole Again (Fix):</strong> This list had stopped at Version 3.9.20 while the app kept shipping, so the ten releases after it — the edge read path, the single-request opening, the zero-row tables and the red-chip repairs — were nowhere a user could read them. Nothing in the app itself changed in this release; the history above and below it is simply complete now, and every entry matches a version that actually shipped.</li>
